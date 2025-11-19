@@ -7,13 +7,13 @@ public class Painting : MonoBehaviour
 
     private void OnTriggerStay(Collider other)
     {
-        Debug.Log("Player is inside painting trigger.");
         if (other.CompareTag("Player"))
         {
             GameManager.Instance.timeOfStayText.gameObject.SetActive(true);
             GameManager.Instance.timeOfStayText.text = "Press Right Hand Trigger Button to Go inside The Painting!!";
 
             GameManager.Instance.teleportable = true;
+            GameManager.Instance.toSetPaintingIndex = paintingID;
         }
     }
 

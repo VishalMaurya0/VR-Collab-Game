@@ -25,10 +25,13 @@ public class GameManager : MonoBehaviour
     public Camera mainCamera;
     public GameObject playerPrefab;
     public GameObject playerGO;
+    public GameObject PaintingPeice;
+    WeighingMachineManager weighingMachineManager;
 
     [Header("Inital Parameters")]
     public string baseSceneName = "Base Scene";
     public int currentPaintingIndex = 0;
+    public int toSetPaintingIndex = 0;
 
     [Header("Across Data")]
     public bool teleportable = false;
@@ -37,6 +40,11 @@ public class GameManager : MonoBehaviour
     public bool unlockGate3 = false;
     public bool placePointPlaced2 = false;
     public List<GameObject> teleportObjects = new List<GameObject>();
+    public List<Vector3> paintingPos = new ();
+    public List<Vector3> returningPos = new();
+    public List<GameObject> Paintings = new();
+    public List<ObjectTeleportationVisibility> teleportationObjects = new();
+    public GameObject Room;
 
     [Header("Gate Refe")]
     public GameObject gate1;
@@ -161,6 +169,7 @@ public class GameManager : MonoBehaviour
 
     private void Start()
     {
+        PaintingPeice.GetComponent<Grabbable>().isGrabbable = false;
         mainCamera = GameObject.FindAnyObjectByType<Camera>();
         InitializeTransition();
         if (timeOfStayText == null)
@@ -172,6 +181,8 @@ public class GameManager : MonoBehaviour
             helpText = GameObject.FindWithTag("HelpText")?.GetComponent<TMP_Text>();
             helpText.gameObject.SetActive(false);
         }
+
+        weighingMachineManager = FindAnyObjectByType<WeighingMachineManager>();
     }
 
 
@@ -182,6 +193,13 @@ public class GameManager : MonoBehaviour
             InitializeTransition();
         if (timeOfStayText == null)
             TryFindOrCreateTimeUI();
+
+        if (!insidePainting)
+        {
+            GameManager.Instance.timer_InsidePainting = 0;
+        }
+
+        CheckForObjectsInPaintingWorlds();
 
 
         if (timeOfStayText != null)
@@ -232,39 +250,128 @@ public class GameManager : MonoBehaviour
             }
         }   // Right Trigger
 
+        StartCoroutine(RightTriggerPress());
 
-        if ((Input.GetKeyDown(KeyCode.E) || rightTriggerPressed) && transitionEffect != null && teleportable)
-        {
-            baseSceneName = SceneManager.GetActiveScene().name;
-            StartCoroutine(transitionEffect.DoTransition(PaintingWorlds[currentPaintingIndex]));
-            insidePainting = true;
-        }
 
         if (Input.GetKeyDown(KeyCode.R) && transitionEffect != null)
         {
             //StartCoroutine(transitionEffect.ReverseTransition());
         }
 
+        
+        if (!insidePainting)
+            HandleTeleport();
+
+    }
+
+    private void CheckForObjectsInPaintingWorlds()
+    {
+        foreach (var obj in teleportationObjects)
+        {
+            
+            if (obj.inPainting != currentPaintingIndex)
+            {
+                obj.gameObject.SetActive(false);
+            }
+            else
+            {
+                obj.gameObject.SetActive(true);
+            }
+        }
+    }
+
+
+    bool once = true;
+    IEnumerator RightTriggerPress()
+    {
+        if ((Input.GetKeyDown(KeyCode.E) || rightTriggerPressed) && transitionEffect != null && teleportable && !insidePainting)
+        {
+            baseSceneName = SceneManager.GetActiveScene().name;
+            insidePainting = true;
+            yield return StartCoroutine(transitionEffect.DoTransition(false));
+            currentPaintingIndex = toSetPaintingIndex;
+
+            yield return transitionEffect.ReverseTransition();
+            WeigthReset();
+        }
+
         if (insidePainting)
         {
             timer_InsidePainting += Time.deltaTime * timeSpeed;
-            if (timer_InsidePainting >= totalTimeInsidePainting)
+            if (timer_InsidePainting >= totalTimeInsidePainting && once)
             {
-                // Time's up, exit painting
-                StartCoroutine(transitionEffect.DoTransition(baseSceneName));
-                insidePainting = false;
-                timer_InsidePainting = 0f;
+                
+                helpText.text = "Time's up! Return to the Portal to go Back.";
+                timeToshowHelpText = 3f;
+
+                SetGrabbable(false);
+                once = false;
             }
         }
+    }
 
-        HandleTeleport();
+    public void SetGrabbable(bool canGrab)
+    {
+        Debug.Log($"Setting grabbable to {canGrab} for teleportation objects.");
+        foreach (var obj in teleportationObjects)
+        {
+            obj.GetComponent<Grabbable>().isGrabbable = canGrab;
+        }
+    }
+
+    public void LocationSwitch(AutoHandPlayer player)
+    {
+
+        if (player != null)
+        {
+            // LEFT HAND
+            if (player.handLeft != null && player.handLeft.GetHeld() != null)
+            {
+                GameManager.Instance.helpText.text = "Release the object to enter the Portal!";
+                GameManager.Instance.timeToshowHelpText = 3f;
+                return;
+            }
+
+            // RIGHT HAND
+            if (player.handRight != null && player.handRight.GetHeld() != null)
+            {
+                GameManager.Instance.helpText.text = "Release the object to enter the Portal!";
+                GameManager.Instance.timeToshowHelpText = 3f;
+                return;
+            }
+
+            // Player is NOT holding anything
+            //GameManager.Instance.timer_InsidePainting = GameManager.Instance.totalTimeInsidePainting;
+
+            teleportable = false;
+            StartCoroutine(ExitTransition());
+
+        }
+    }
+
+    IEnumerator ExitTransition()
+    {
+        // Time's up, exit painting
+        yield return StartCoroutine(transitionEffect.DoTransition(true));
+        insidePainting = false;
+        currentPaintingIndex = -1;
+
+        timer_InsidePainting = 0f;
+        yield return transitionEffect.ReverseTransition();
 
 
+        SetGrabbable(true);
+        once = true;
+    }
+
+    private void WeigthReset()
+    {
+        weighingMachineManager.code = new List<float> { 0f, 0f, 0f, 0f };
     }
 
     private void HandleTeleport()
     {
-        
+
 
         if (unlockGate1)
         {
@@ -272,7 +379,16 @@ public class GameManager : MonoBehaviour
             {
                 gate1 = GameObject.FindWithTag("Gate1");
             }
-            gate1.GetComponent<Grabbable>().enabled = true;
+
+            if (gate1.activeSelf)
+            {
+                gate1.SetActive(false);
+
+                totalTimeInsidePainting = 15f;
+
+                helpText.text = "Gate 1 Unlocked! You can now access new areas.";
+                timeToshowHelpText = 3f;
+            }
         }
         if (unlockGate2)
         {
@@ -280,7 +396,15 @@ public class GameManager : MonoBehaviour
             {
                 gate2 = GameObject.FindWithTag("Gate2");
             }
-            gate2.GetComponent<Grabbable>().enabled = true;
+            if (gate2.activeSelf)
+            {
+                gate2.SetActive(false);
+                PaintingPeice.GetComponent<Rigidbody>().isKinematic = false;
+                PaintingPeice.GetComponent<Grabbable>().isGrabbable = true;
+                totalTimeInsidePainting = 100f;
+                helpText.text = "Gate 2 Unlocked! You can now access new areas.";
+                timeToshowHelpText = 3f;
+            }
         }
         if (unlockGate3)
         {
@@ -288,14 +412,20 @@ public class GameManager : MonoBehaviour
             {
                 gate3 = GameObject.FindWithTag("Gate3");
             }
-            gate3.GetComponent<Grabbable>().enabled = true;
+            if (gate3.activeSelf)
+            {
+                gate3.SetActive(false);
+                helpText.text = "Gate 3 Unlocked! You can now access new areas.";
+                totalTimeInsidePainting = 1000f;
+                timeToshowHelpText = 3f;
+            }
         }
 
 
         if (teleportObjects.Count > 0)
         {
-            if (SceneManager.GetActiveScene().name != baseSceneName)
-                return;
+            //if (SceneManager.GetActiveScene().name != baseSceneName)
+                //return;
 
             if (playerGO == null)
             {
@@ -307,9 +437,10 @@ public class GameManager : MonoBehaviour
             {
                 if (obj != null)
                 {
-                    obj.transform.position = playerGO.transform.position;
+                    //GameObject o = Instantiate(obj, playerGO.transform.position, Quaternion.identity);
+                    //obj.transform.position = playerGO.transform.position + new Vector3(0, 5, 0);
                     obj.SetActive(true);
-                    SceneManager.MoveGameObjectToScene(obj, SceneManager.GetActiveScene());
+                    //SceneManager.MoveGameObjectToScene(obj, SceneManager.GetActiveScene());
                     //Instantiate(obj, playerGO.transform.position, Quaternion.identity).SetActive(true);
                 }
             }
